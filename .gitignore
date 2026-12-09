@@ -1,2 +1,4 @@
-/shell-over-http
 /server
+/shell-over-http
+dist/
+shell-over-http

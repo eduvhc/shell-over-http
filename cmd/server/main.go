@@ -18,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
@@ -42,7 +43,13 @@ import (
 	"github.com/creack/pty"
 )
 
-const defaultAddr = "127.0.0.1:8080"
+// version is stamped at build time with -ldflags "-X main.version=..."; it is
+// "dev" for a plain `go build`.
+var version = "dev"
+
+// Defaults: a free loopback port chosen by the OS, and a token generated at
+// startup if none is supplied. Run it with no arguments and it just works.
+const defaultAddr = "127.0.0.1:0"
 
 var (
 	token string
@@ -50,14 +57,24 @@ var (
 )
 
 func main() {
-	addr := flag.String("addr", defaultAddr, "listen address; port 0 picks a free one")
+	addr := flag.String("addr", defaultAddr, "listen address; the default port 0 picks a free one")
 	shellFlag := flag.String("shell", "", "shell to run (default: auto-detect $SHELL, then bash/zsh/sh)")
 	expose := flag.String("expose", "none", "publish via a tunnel: none|cloudflare|ngrok|tailscale")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
+	if *showVersion {
+		fmt.Println("shell-over-http", version)
+		return
+	}
+
+	// Token: use SHELL_HTTP_TOKEN if set, otherwise generate one and show it in
+	// the banner so the operator can copy it.
 	token = os.Getenv("SHELL_HTTP_TOKEN")
+	generatedToken := false
 	if token == "" {
-		log.Fatal("SHELL_HTTP_TOKEN env var is required (the shared secret for every request)")
+		token = generateToken()
+		generatedToken = true
 	}
 	shell = resolveShell(*shellFlag)
 
@@ -66,13 +83,7 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// When tunnelling and the operator didn't choose a port, pick a free one on
-	// loopback: the tunnel reaches the service, nothing else needs to.
-	listenAddr := *addr
-	if exposer.Name() != "none" && listenAddr == defaultAddr {
-		listenAddr = "127.0.0.1:0"
-	}
-	ln, err := listen(listenAddr)
+	ln, err := listen(*addr)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -103,7 +114,7 @@ func main() {
 	mux.HandleFunc("/sessions/", auth(handleSession)) // raw PTY: input/output/delete
 
 	srv := &http.Server{Handler: logReq(mux)}
-	banner(actualAddr, exposer.Name(), publicURL)
+	banner(actualAddr, exposer.Name(), publicURL, generatedToken)
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
@@ -156,12 +167,12 @@ func resolveShell(override string) string {
 
 // banner prints, at startup, exactly what this service exposes so the operator
 // runs it knowingly. There is no allow-list and no sandbox by design.
-func banner(addr, exposer, publicURL string) {
+func banner(addr, exposer, publicURL string, generatedToken bool) {
 	line := "============================================================"
 	lines := []string{
 		"",
 		line,
-		"  shell-over-http  --  a shell, served over HTTP",
+		fmt.Sprintf("  shell-over-http %s  --  a shell, served over HTTP", version),
 		line,
 		fmt.Sprintf("  Local   : http://%s", addr),
 		fmt.Sprintf("  Chat UI : http://%s/  (open in a browser)", addr),
@@ -175,9 +186,16 @@ func banner(addr, exposer, publicURL string) {
 	} else {
 		lines = append(lines, "  Public  : not exposed (loopback only)")
 	}
+	lines = append(lines, fmt.Sprintf("  Shell   : %s (%s)", shell, filepath.Base(shell)))
+	if generatedToken {
+		lines = append(lines,
+			fmt.Sprintf("  Token   : %s", token),
+			"            ^ generated for this run; set SHELL_HTTP_TOKEN to pin it")
+	} else {
+		lines = append(lines, fmt.Sprintf("  Token   : from SHELL_HTTP_TOKEN (fp %s)", tokenFingerprint(token)))
+	}
 	lines = append(lines,
-		fmt.Sprintf("  Shell   : %s (%s)", shell, filepath.Base(shell)),
-		fmt.Sprintf("  Auth    : X-Token / Bearer header (token fp %s)", tokenFingerprint(token)),
+		"  Auth    : send it as  X-Token: <token>  or  Authorization: Bearer <token>",
 		line,
 		"  WHAT THIS GRANTS:",
 		"  * Any client that reaches the address above AND knows the token can",
@@ -198,6 +216,15 @@ func banner(addr, exposer, publicURL string) {
 	for _, l := range lines {
 		fmt.Fprintln(os.Stderr, l)
 	}
+}
+
+// generateToken returns a fresh random token for runs that don't supply one.
+func generateToken() string {
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		log.Fatalf("could not generate a token: %v", err)
+	}
+	return hex.EncodeToString(b)
 }
 
 // tokenFingerprint returns a short, non-reversible id so the operator can

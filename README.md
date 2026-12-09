@@ -4,7 +4,7 @@
 
 **A shell, served over HTTP.** `POST` a line, get the output back — for agents, bots, scripts, or a browser. No SSH; HTTP is the whole protocol.
 
-![Go 1.21+](https://img.shields.io/badge/Go-1.21%2B-00ADD8?logo=go&logoColor=white)
+![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Platform: Linux · macOS · WSL](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20WSL-555)
 
@@ -27,23 +27,45 @@ shell remembers your `cd`, your variables, your environment between calls.
 
 ## Quickstart
 
+Grab a prebuilt binary from the [releases](../../releases) page, or build it:
+
 ```bash
 git clone <repo> && cd shell-over-http
 go build -o shell-over-http ./cmd/server
-
-export SHELL_HTTP_TOKEN="$(openssl rand -hex 24)"   # required
-./shell-over-http                                   # serves http://127.0.0.1:8080
 ```
 
-Then drive it — from the browser (open the URL and log in with the token) or the
-command line:
+Run it with **no arguments** — it generates a token and picks a free port, then
+prints both in the banner:
 
 ```bash
-curl -s -H "X-Token: $SHELL_HTTP_TOKEN" \
-  -X POST http://127.0.0.1:8080/run \
+./shell-over-http
+# ============================================================
+#   shell-over-http v1.0.0  --  a shell, served over HTTP
+# ============================================================
+#   Local   : http://127.0.0.1:43219
+#   Token   : 9f3c...   <- generated for this run
+#   ...
+```
+
+Open that URL in a browser and log in with the token, or drive it from the
+command line (copy the URL and token from the banner):
+
+```bash
+curl -s -H "X-Token: <token>" \
+  -X POST http://127.0.0.1:43219/run \
   -d '{"input":"echo hello from $(hostname)"}'
 # {"session":"r1","output":"hello from your-box\n","exit":0}
 ```
+
+To pin them yourself — handy for scripts — set the token and a fixed port:
+
+```bash
+export SHELL_HTTP_TOKEN="$(openssl rand -hex 24)"
+./shell-over-http -addr 127.0.0.1:8080
+```
+
+> The examples below use `127.0.0.1:8080`; with the defaults, use the port from
+> the banner instead.
 
 ## Features
 
@@ -58,8 +80,9 @@ curl -s -H "X-Token: $SHELL_HTTP_TOKEN" \
   your shell, so zsh behaves like zsh and bash like bash.
 - **Exposable** — publish it through Cloudflare, ngrok, or Tailscale with one
   flag; the tunnel provides HTTPS. Providers sit behind a one-method interface.
-- **Honest by default** — binds to loopback, refuses to start without a token,
-  and prints exactly what it grants in a startup banner.
+- **Runs with zero config** — no token? it generates one. No port? it picks a
+  free one. Both are printed in the banner, which also spells out exactly what
+  the server grants, so you run it knowingly. Binds to loopback by default.
 - **Small** — a few hundred lines of Go, one dependency (`creack/pty`).
 
 ## Themes
@@ -129,17 +152,19 @@ Set the token in the environment; everything else is a flag.
 
 | | |
 |---|---|
-| `SHELL_HTTP_TOKEN` | **Required.** The shared secret; the server refuses to start without it. |
-| `-addr` | Listen address. Default `127.0.0.1:8080`. Port `0` picks a free one. |
+| `SHELL_HTTP_TOKEN` | The shared secret. **Optional** — if unset, the server generates one and prints it in the banner. Set it to pin a known token. |
+| `-addr` | Listen address. Default `127.0.0.1:0`, where port `0` picks a free one. Pass e.g. `127.0.0.1:8080` to pin a port. |
 | `-shell` | Shell to run. Default: auto-detect (see below). |
 | `-expose` | Publish via a tunnel: `none` (default), `cloudflare`, `ngrok`, `tailscale`. |
+| `-version` | Print the version and exit. |
 
 Send the token on every request as `X-Token: <token>` or
 `Authorization: Bearer <token>`.
 
 At startup the server prints a banner with the local URL, any public URL, the
-detected shell, a non-reversible fingerprint of the live token, and exactly what
-the endpoint grants. Read it before you walk away.
+detected shell, the token (shown in full when generated, or as a non-reversible
+fingerprint when you supplied it), and exactly what the endpoint grants. Read it
+before you walk away.
 
 ### Native shell, everywhere
 
@@ -215,7 +240,8 @@ curl.exe -H "X-Token: <token>" -X POST http://localhost:8080/run -d "{\"input\":
 The design is "pure control" — these are the operator's responsibilities, not
 guardrails the program imposes:
 
-1. **Set a strong `SHELL_HTTP_TOKEN`.** The server refuses to start without one.
+1. **Mind the token.** With none set, the server generates a strong one per run
+   and prints it. Set `SHELL_HTTP_TOKEN` to pin a known value you control.
 2. **Stay on loopback unless you mean to publish it.** A tunnel gives HTTPS, but
    the token is still your only access control. Rotate it if it leaks — the
    banner fingerprint confirms which token is live.
@@ -226,12 +252,26 @@ guardrails the program imposes:
 ## Project layout
 
 ```
-cmd/server/main.go     service, routing, banner, port discovery
-cmd/server/repl.go     /run — the conversational shell
-cmd/server/expose.go   tunnel abstraction + cloudflare / ngrok / tailscale
-cmd/server/ui.go       serves the embedded terminal UI at /
-cmd/server/web/        index.html (embedded into the binary)
-examples/client.py     reference HTTP client
+cmd/server/main.go      service, routing, banner, token + port discovery
+cmd/server/repl.go      /run — the conversational shell
+cmd/server/expose.go    tunnel abstraction + cloudflare / ngrok / tailscale
+cmd/server/ui.go        serves the embedded terminal UI at /
+cmd/server/web/         index.html (embedded into the binary)
+examples/client.py      reference HTTP client
+scripts/build-release.sh  cross-compile release binaries into dist/
+.github/workflows/      CI release: build + publish on a v* tag
+```
+
+## Releases
+
+Prebuilt binaries for Linux, macOS, and Windows (amd64 + arm64) are attached to
+each [GitHub release](../../releases). Pushing a `v*` tag triggers
+[`.github/workflows/release.yml`](.github/workflows/release.yml), which builds
+them and publishes the release. To build them locally:
+
+```bash
+scripts/build-release.sh v1.0.0   # writes dist/ + SHA256SUMS
+./shell-over-http -version
 ```
 
 ## License

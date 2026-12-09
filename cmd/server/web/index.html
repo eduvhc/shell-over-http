@@ -25,18 +25,15 @@
   /* Personal top bar: brand · live status · theme · one real fullscreen button. */
   .bar {
     height:40px; flex:0 0 40px; background:linear-gradient(var(--chrome-hi), var(--chrome));
-    display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:12px;
+    display:flex; align-items:center; justify-content:space-between; gap:12px;
     padding:0 14px; user-select:none; border-bottom:1px solid rgba(0,0,0,.35);
   }
-  .brand { display:flex; align-items:center; gap:9px; font-size:13.5px; font-weight:600; color:var(--fg); letter-spacing:.2px; }
-  .brand .mark { color:var(--green); font-weight:700; }
-  .dot { width:9px; height:9px; border-radius:50%; background:var(--dim); transition:.2s; }
-  .dot.on { background:var(--green); box-shadow:0 0 8px var(--green); }
-  .status {
-    justify-self:center; font-family:"Ubuntu Mono", monospace; font-size:12.5px; color:var(--dim);
-    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:60vw;
+  .brand {
+    display:flex; align-items:center; font-size:13.5px; font-weight:600; color:var(--fg); letter-spacing:.2px;
+    font-family:"Ubuntu Mono", ui-monospace, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
-  .right { justify-self:end; display:flex; align-items:center; gap:10px; }
+  .brand .mark { color:var(--green); font-weight:700; margin-right:7px; }
+  .right { display:flex; align-items:center; gap:10px; }
   .label { font-size:11.5px; color:var(--fg); opacity:.6; }
 
   /* Fixed, high-contrast palette so the picker is readable on every theme. */
@@ -47,13 +44,6 @@
   #theme option { background:#1b1b1b; color:#f0f0f0; }
   #theme:hover { border-color:rgba(255,255,255,.45); }
   #theme:focus { outline:none; border-color:var(--blue); }
-
-  .icon {
-    display:grid; place-items:center; width:30px; height:26px; border-radius:6px;
-    background:rgba(127,127,127,.18); color:var(--fg); border:1px solid rgba(127,127,127,.3);
-    font-size:15px; line-height:1; cursor:pointer;
-  }
-  .icon:hover { background:rgba(127,127,127,.4); }
 
   .screen {
     flex:1; min-height:0; background:var(--term); color:var(--fg);
@@ -100,12 +90,10 @@
 <body>
   <div class="window">
     <div class="bar">
-      <div class="brand"><span class="dot" id="dot"></span><span class="mark">&#10095;</span>&nbsp;shell-over-http</div>
-      <div class="status" id="status">not connected</div>
+      <div class="brand" id="title"><span class="mark">&#10095;</span>shell-over-http</div>
       <div class="right">
         <span class="label">theme</span>
         <select id="theme" title="Terminal theme"></select>
-        <button class="icon" id="maxBtn" title="Fullscreen">&#9974;</button>
       </div>
     </div>
     <div class="screen" id="screen"></div>
@@ -117,10 +105,8 @@
 (() => {
   const screen = document.getElementById('screen');
   const hidden = document.getElementById('hidden');
-  const statusEl = document.getElementById('status');
-  const dot = document.getElementById('dot');
+  const titleEl = document.getElementById('title');
   const themeSel = document.getElementById('theme');
-  const maxBtn = document.getElementById('maxBtn');
 
   // ----- themes -----
   const THEMES = {
@@ -152,18 +138,6 @@
   applyTheme(THEMES[savedTheme] ? savedTheme : 'ubuntu');
   themeSel.addEventListener('change', () => { applyTheme(themeSel.value); focusInput(); });
 
-  // real fullscreen toggle (the only window button; the rest were fake)
-  maxBtn.addEventListener('click', async () => {
-    try {
-      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
-      else await document.exitFullscreen();
-    } catch (_) {}
-    focusInput();
-  });
-  document.addEventListener('fullscreenchange', () => {
-    maxBtn.innerHTML = document.fullscreenElement ? '&#9973;' : '&#9974;';
-  });
-
   // ----- state -----
   let token = '';
   let session = 'web-' + Math.random().toString(36).slice(2, 8);
@@ -187,10 +161,13 @@
   function scroll() { screen.scrollTop = screen.scrollHeight; }
   function clearScreen() { [...screen.childNodes].forEach(n => { if (n !== line.wrap) screen.removeChild(n); }); }
 
+  // The bar title doubles as the window title: the brand before login, the
+  // shell location once connected.
   function setStatus() {
-    const connected = mode === 'shell';
-    dot.classList.toggle('on', connected);
-    statusEl.textContent = connected ? `${who.user}@${who.host}:${shortPath()}` : 'not connected';
+    const mark = '<span class="mark">&#10095;</span>';
+    titleEl.innerHTML = (mode === 'shell')
+      ? `${mark}${esc(who.user)}@${esc(who.host)}:${esc(shortPath())}`
+      : `${mark}shell-over-http`;
   }
 
   function shortPath() {

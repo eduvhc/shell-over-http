@@ -1,0 +1,43 @@
+name: release
+
+# Build cross-platform binaries and attach them to a GitHub Release
+# whenever a version tag (v*) is pushed.
+on:
+  push:
+    tags:
+      - "v*"
+
+# Least privilege: only the release job needs to write releases.
+permissions:
+  contents: write
+
+# One release run per tag; a re-push supersedes an in-flight run.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # full history + tags, so `git describe` works
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod # single source of truth for the Go version
+          check-latest: true
+
+      - name: Build release binaries
+        run: bash scripts/build-release.sh "${GITHUB_REF_NAME}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/shell-over-http_*
+            dist/SHA256SUMS
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true
