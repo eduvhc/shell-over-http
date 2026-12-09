@@ -94,6 +94,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/", handleIndex) // browser chat UI (token entered in-page)
 	mux.HandleFunc("/health", handleHealth)
 	mux.HandleFunc("/exec", auth(handleExec))         // stateless one-shot
 	mux.HandleFunc("/run", auth(handleRun))           // conversational: one turn, state persists
@@ -163,6 +164,7 @@ func banner(addr, exposer, publicURL string) {
 		"  shell-over-http  --  a shell, served over HTTP",
 		line,
 		fmt.Sprintf("  Local   : http://%s", addr),
+		fmt.Sprintf("  Chat UI : http://%s/  (open in a browser)", addr),
 	}
 	if publicURL != "" {
 		lines = append(lines,

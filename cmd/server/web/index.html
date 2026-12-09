@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shell-over-http</title>
+<style>
+  :root {
+    --bg:#0b0e14; --panel:#11161f; --fg:#cdd6e4; --muted:#6b7689;
+    --accent:#7aa2f7; --ok:#9ece6a; --err:#f7768e; --line:#1e2633;
+  }
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; }
+  body {
+    background:var(--bg); color:var(--fg); display:flex; flex-direction:column;
+    font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  }
+  header {
+    display:flex; gap:10px; align-items:center; padding:10px 14px;
+    background:var(--panel); border-bottom:1px solid var(--line); flex-wrap:wrap;
+  }
+  header .title { color:var(--accent); font-weight:600; }
+  header .title b { color:var(--fg); }
+  header .spacer { flex:1; }
+  header input {
+    background:var(--bg); color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:5px 8px; font:inherit;
+  }
+  header input#token { width:200px; }
+  header input#session { width:120px; }
+  header button {
+    background:var(--bg); color:var(--muted); border:1px solid var(--line);
+    border-radius:6px; padding:5px 10px; font:inherit; cursor:pointer;
+  }
+  header button:hover { color:var(--fg); border-color:var(--accent); }
+  #log { flex:1; overflow:auto; padding:16px; }
+  .turn { margin-bottom:14px; white-space:pre-wrap; word-break:break-word; }
+  .prompt { color:var(--accent); }
+  .cmd { color:var(--fg); }
+  .out { color:var(--fg); opacity:.92; margin-top:2px; }
+  .meta { color:var(--muted); font-size:12px; margin-top:2px; }
+  .meta .bad { color:var(--err); }
+  .meta .good { color:var(--ok); }
+  .sys { color:var(--muted); font-style:italic; }
+  form {
+    display:flex; gap:10px; padding:12px 14px; background:var(--panel);
+    border-top:1px solid var(--line);
+  }
+  form .prompt { align-self:center; }
+  form input {
+    flex:1; background:var(--bg); color:var(--fg); border:1px solid var(--line);
+    border-radius:6px; padding:9px 11px; font:inherit;
+  }
+  form input:focus { outline:none; border-color:var(--accent); }
+</style>
+</head>
+<body>
+  <header>
+    <span class="title">shell&#8203;<b>-over-</b>http</span>
+    <input id="token" type="password" placeholder="token" autocomplete="off">
+    <input id="session" placeholder="session" value="web">
+    <span class="spacer"></span>
+    <button id="reset" title="Start a fresh shell">new shell</button>
+  </header>
+  <div id="log"></div>
+  <form id="form" autocomplete="off">
+    <span class="prompt">$</span>
+    <input id="input" placeholder="type a command, press Enter" autofocus>
+  </form>
+
+<script>
+  const $ = s => document.querySelector(s);
+  const log = $('#log'), tokenEl = $('#token'), sessEl = $('#session'), inputEl = $('#input');
+
+  // Persist token + session locally so a reload keeps the conversation.
+  tokenEl.value = localStorage.getItem('soh_token') || '';
+  sessEl.value  = localStorage.getItem('soh_session') || 'web';
+  tokenEl.oninput = () => localStorage.setItem('soh_token', tokenEl.value);
+  sessEl.oninput  = () => localStorage.setItem('soh_session', sessEl.value);
+
+  function add(cls, html) {
+    const el = document.createElement('div');
+    el.className = cls;
+    el.innerHTML = html;
+    log.appendChild(el);
+    log.scrollTop = log.scrollHeight;
+    return el;
+  }
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+
+  if (!tokenEl.value) add('sys', 'Enter the server token (top-right), then type a command.');
+
+  $('#reset').onclick = () => {
+    sessEl.value = 'web-' + Math.random().toString(36).slice(2, 7);
+    localStorage.setItem('soh_session', sessEl.value);
+    add('sys', 'Started a fresh shell: ' + esc(sessEl.value));
+  };
+
+  $('#form').onsubmit = async (e) => {
+    e.preventDefault();
+    const cmd = inputEl.value;
+    if (!cmd.trim()) return;
+    if (!tokenEl.value) { add('sys', 'Set the token first.'); return; }
+    inputEl.value = '';
+
+    const turn = add('turn', '<span class="prompt">$ </span><span class="cmd">' + esc(cmd) + '</span>');
+    const outEl = document.createElement('div');
+    outEl.className = 'out'; outEl.textContent = '…';
+    turn.appendChild(outEl);
+
+    try {
+      const res = await fetch('/run', {
+        method: 'POST',
+        headers: { 'X-Token': tokenEl.value, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session: sessEl.value, input: cmd }),
+      });
+      if (res.status === 401) { outEl.textContent = ''; add('sys', 'Unauthorized — check the token.'); return; }
+      const j = await res.json();
+      if (j.session) { sessEl.value = j.session; localStorage.setItem('soh_session', j.session); }
+      outEl.textContent = j.output || '';
+      const cls = j.exit === 0 ? 'good' : 'bad';
+      let meta = '<span class="' + cls + '">exit ' + j.exit + '</span>';
+      if (j.timeout) meta += ' · <span class="bad">timed out</span>';
+      if (j.error)   meta += ' · <span class="bad">' + esc(j.error) + '</span>';
+      const m = document.createElement('div'); m.className = 'meta'; m.innerHTML = meta;
+      turn.appendChild(m);
+    } catch (err) {
+      outEl.textContent = '';
+      add('sys', 'Request failed: ' + esc(String(err)));
+    }
+    log.scrollTop = log.scrollHeight;
+  };
+</script>
+</body>
+</html>

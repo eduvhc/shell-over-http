@@ -19,8 +19,11 @@ client that can reach it and knows the token can use it: an agent, a bot,
 | **`POST /run`** | **conversational**           | **The main one. One turn in, output + exit code out; the shell keeps cwd/env/vars across turns.** |
 | `POST /exec`    | stateless one-shot           | A single command with no memory. |
 | `/sessions`     | raw PTY (create/input/output)| Full-screen / interactive programs: vim, top, a REPL. |
+| `GET /`         | browser chat UI              | A terminal-style chat page over `/run`; enter the token in the page. |
 
-Most callers only need `/run`.
+Most callers only need `/run`. For humans, just open the server's URL in a
+browser — `GET /` serves a self-contained chat UI (no build step, embedded in
+the binary) that talks to `/run`.
 
 ### `POST /run` — the conversation
 
@@ -146,6 +149,8 @@ The design is "pure control"; these are the operator's responsibilities:
 cmd/server/main.go     service, routing, banner, port discovery
 cmd/server/repl.go     /run — the conversational shell
 cmd/server/expose.go   tunnel abstraction + cloudflare/ngrok/tailscale
+cmd/server/ui.go       serves the embedded chat UI at /
+cmd/server/web/        index.html (embedded into the binary)
 examples/client.py     reference HTTP client
 ```
 
