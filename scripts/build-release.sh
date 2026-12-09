@@ -16,22 +16,18 @@ LDFLAGS="-s -w -X main.version=${VERSION}"
 rm -rf "$OUT"
 mkdir -p "$OUT"
 
-# platform list: GOOS/GOARCH
+# platform list: GOOS/GOARCH (bash-based; Linux and macOS only)
 platforms=(
   "linux/amd64"
   "linux/arm64"
   "darwin/amd64"
   "darwin/arm64"
-  "windows/amd64"
-  "windows/arm64"
 )
 
 echo "building shell-over-http ${VERSION}"
 for p in "${platforms[@]}"; do
   os="${p%/*}"; arch="${p#*/}"
-  name="shell-over-http_${VERSION}_${os}_${arch}"
-  bin="$name"
-  [ "$os" = "windows" ] && bin="${name}.exe"
+  bin="shell-over-http_${VERSION}_${os}_${arch}"
   echo "  -> $bin"
   CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
     go build -trimpath -ldflags "$LDFLAGS" -o "$OUT/$bin" "$PKG"
