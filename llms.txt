@@ -1,0 +1,30 @@
+# shell-over-http
+
+> A shell served over plain HTTP. Any client holding a shared token can run shell commands on the host — agents, bots, scripts, or a browser. The main endpoint, POST /run, is conversational: send a command, get its output and exit code, and shell state (cd, variables, environment) persists per session. Cross-platform single binary (Linux/macOS/WSL); HTTP is the whole protocol (no SSH).
+
+## Quickstart
+
+- Install (Linux/macOS/WSL): `curl -fsSL https://raw.githubusercontent.com/eduvhc/shell-over-http/main/install.sh | sh`
+- Run with no arguments: it generates a token and binds a free loopback port, printing both in the startup banner.
+- Authenticate every request with header `X-Token: <token>` or `Authorization: Bearer <token>` (every route except `GET /health`).
+
+## Endpoints
+
+- `POST /run` — conversational shell. Request JSON: `{"input": "<command>", "session"?: "<id>", "timeout_sec"?: 60}`. Response: `{"session", "output", "exit", "timeout"?, "error"?}`. Reuse `session` to keep state across calls; omit it and the server assigns one and returns it. `DELETE /run/{session}` ends a conversation.
+- `POST /exec` — stateless one-shot. Request JSON: `{"cmd": "<command>", "timeout_sec"?: 60}`. Response: `{"exit", "output", "error"?}`.
+- `/sessions` — raw PTY for interactive/TUI programs (vim, top, a REPL). `POST /sessions` → `{"id"}`; `POST /sessions/{id}/input` (raw body); `GET /sessions/{id}/output?wait=<ms>` (raw terminal bytes); `DELETE /sessions/{id}`.
+- `GET /` — self-contained browser terminal UI.
+- `GET /health` — liveness check, returns `ok`, no token required.
+
+## Launch options
+
+- `-addr <host:port>` — listen address (default `127.0.0.1:0`; port `0` picks a free port; a busy fixed port falls back to a free one).
+- `-shell <path>` — shell to run (default: auto-detect `$SHELL`, then `bash`/`zsh`/`sh`).
+- `-expose none|cloudflare|ngrok|tailscale` — publish through a tunnel (default `none`).
+- `-version` — print version and exit.
+- env `SHELL_HTTP_TOKEN` — the shared token (optional; a random one is generated and printed if unset).
+
+## Docs
+
+- [README](https://github.com/eduvhc/shell-over-http/blob/main/README.md): overview, install, quickstart, contributing.
+- [Usage reference](https://github.com/eduvhc/shell-over-http/blob/main/docs/USAGE.md): every flag, environment variable, endpoint, and launch example.

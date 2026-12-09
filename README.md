@@ -11,9 +11,11 @@
 
 ![shell-over-http, a browser terminal](docs/screenshot.jpg)
 
-<p><code>curl -fsSL https://raw.githubusercontent.com/eduvhc/shell-over-http/main/install.sh | sh</code></p>
-
 </div>
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/eduvhc/shell-over-http/main/install.sh | sh
+```
 
 ## Introduction
 

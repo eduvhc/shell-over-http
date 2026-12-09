@@ -32,7 +32,6 @@
     display:flex; align-items:center; font-size:13.5px; font-weight:600; color:var(--fg); letter-spacing:.2px;
     font-family:"Ubuntu Mono", ui-monospace, monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
   }
-  .brand .mark { color:var(--green); font-weight:700; margin-right:7px; }
   .right { display:flex; align-items:center; gap:10px; }
   .label { font-size:11.5px; color:var(--fg); opacity:.6; }
 
@@ -90,7 +89,7 @@
 <body>
   <div class="window">
     <div class="bar">
-      <div class="brand" id="title"><span class="mark">&#10095;</span>shell-over-http</div>
+      <div class="brand" id="title">shell-over-http</div>
       <div class="right">
         <span class="label">theme</span>
         <select id="theme" title="Terminal theme"></select>
@@ -164,10 +163,9 @@
   // The bar title doubles as the window title: the brand before login, the
   // shell location once connected.
   function setStatus() {
-    const mark = '<span class="mark">&#10095;</span>';
-    titleEl.innerHTML = (mode === 'shell')
-      ? `${mark}${esc(who.user)}@${esc(who.host)}:${esc(shortPath())}`
-      : `${mark}shell-over-http`;
+    titleEl.textContent = (mode === 'shell')
+      ? `${who.user}@${who.host}:${shortPath()}`
+      : 'shell-over-http';
   }
 
   function shortPath() {
