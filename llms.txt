@@ -6,7 +6,8 @@
 
 - Install (Linux/macOS/WSL): `curl -fsSL https://raw.githubusercontent.com/eduvhc/shell-over-http/main/install.sh | sh`
 - Run with no arguments: it generates a token and binds a free loopback port, printing both in the startup banner.
-- Authenticate every request with header `X-Token: <token>` or `Authorization: Bearer <token>` (every route except `GET /health`).
+- Authenticate every request (except `GET /health`) by any of: path prefix `/t/<token>/...` (preferred), header `X-Token: <token>`, header `Authorization: Bearer <token>`, or query `?token=<token>`.
+- Every POST route also answers GET: pass the JSON body as a base64url string (padding optional) in `p`, e.g. `GET /run?p=<base64url>`, `GET /exec?p=<base64url>`, `GET /sessions/{id}/input?p=<base64url-of-raw-bytes>`. Invalid base64url → 400.
 
 ## Endpoints
 
@@ -21,6 +22,9 @@
 - `-addr <host:port>` — listen address (default `127.0.0.1:0`; port `0` picks a free port; a busy fixed port falls back to a free one).
 - `-shell <path>` — shell to run (default: auto-detect `$SHELL`, then `bash`/`zsh`/`sh`).
 - `-expose none|cloudflare|ngrok|tailscale` — publish through a tunnel (default `none`).
+- `-idle-timeout <dur>` — close idle sessions after this long (default `30m`).
+- `-max-sessions <n>` — max concurrent sessions per API, `/run` and `/sessions` each (default `8`; over the cap → `429`).
+- `-session-dir <path>` — directory for per-session output logs, kept after a session ends (default `$TMPDIR/shell-over-http-sessions`).
 - `-version` — print version and exit.
 - env `SHELL_HTTP_TOKEN` — the shared token (optional; a random one is generated and printed if unset).
 

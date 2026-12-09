@@ -21,8 +21,10 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -52,14 +54,23 @@ var version = "dev"
 const defaultAddr = "127.0.0.1:0"
 
 var (
-	token string
-	shell string
+	token       string
+	shell       string
+	maxSessions int
+	idleTimeout time.Duration
+	sessionDir  string
 )
+
+// errCapacity is returned when the concurrent-session cap is reached.
+var errCapacity = errors.New("too many sessions")
 
 func main() {
 	addr := flag.String("addr", defaultAddr, "listen address; the default port 0 picks a free one")
 	shellFlag := flag.String("shell", "", "shell to run (default: auto-detect $SHELL, then bash/zsh/sh)")
 	expose := flag.String("expose", "none", "publish via a tunnel: none|cloudflare|ngrok|tailscale")
+	idle := flag.Duration("idle-timeout", 30*time.Minute, "close a session after this long with no activity")
+	maxSess := flag.Int("max-sessions", 8, "max concurrent sessions (applies to /run and /sessions each)")
+	sessDir := flag.String("session-dir", filepath.Join(os.TempDir(), "shell-over-http-sessions"), "directory for per-session output logs")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 
@@ -67,6 +78,14 @@ func main() {
 		fmt.Println("shell-over-http", version)
 		return
 	}
+
+	idleTimeout = *idle
+	maxSessions = *maxSess
+	sessionDir = *sessDir
+	if err := os.MkdirAll(sessionDir, 0o700); err != nil {
+		log.Fatalf("session-dir: %v", err)
+	}
+	go reaper()
 
 	// Token: use SHELL_HTTP_TOKEN if set, otherwise generate one and show it in
 	// the banner so the operator can copy it.
@@ -113,7 +132,7 @@ func main() {
 	mux.HandleFunc("/sessions", auth(handleSessions)) // raw PTY: create
 	mux.HandleFunc("/sessions/", auth(handleSession)) // raw PTY: input/output/delete
 
-	srv := &http.Server{Handler: logReq(mux)}
+	srv := &http.Server{Handler: withURLToken(logReq(mux))}
 	banner(actualAddr, exposer.Name(), publicURL, generatedToken)
 
 	go func() {
@@ -195,7 +214,8 @@ func banner(addr, exposer, publicURL string, generatedToken bool) {
 		lines = append(lines, fmt.Sprintf("  Token   : from SHELL_HTTP_TOKEN (fp %s)", tokenFingerprint(token)))
 	}
 	lines = append(lines,
-		"  Auth    : send it as  X-Token: <token>  or  Authorization: Bearer <token>",
+		"  Auth    : X-Token / Bearer header, /t/<token>/... path, or ?token=<token>",
+		fmt.Sprintf("  Sessions: max %d each, idle %s, logs in %s", maxSessions, idleTimeout, sessionDir),
 		line,
 		"  WHAT THIS GRANTS:",
 		"  * Any client that reaches the address above AND knows the token can",
@@ -252,6 +272,9 @@ func auth(h http.HandlerFunc) http.HandlerFunc {
 				got = a[len(p):]
 			}
 		}
+		if got == "" {
+			got = r.URL.Query().Get("token") // last resort for header-less clients
+		}
 		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -260,11 +283,47 @@ func auth(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// withURLToken lets the token travel in the path, as /t/<token>/<rest>. It moves
+// the token into the X-Token header and rewrites the path to <rest> before
+// routing, so downstream handlers and logging never see it. The path form is
+// preferred; the header, Bearer, and ?token= forms keep working. Note that a
+// token in a URL can leak into proxy logs and browser history — see docs.
+func withURLToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/t/") {
+			rest := r.URL.Path[len("/t/"):]
+			if i := strings.IndexByte(rest, '/'); i >= 0 {
+				r.Header.Set("X-Token", rest[:i])
+				r.URL.Path = rest[i:] // keeps the leading slash
+			} else {
+				r.Header.Set("X-Token", rest)
+				r.URL.Path = "/"
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func logReq(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Path only: never log the query string, which may carry ?token= or ?p=.
 		log.Printf("%s %s %s", r.RemoteAddr, r.Method, r.URL.Path)
 		h.ServeHTTP(w, r)
 	})
+}
+
+// effectiveBody returns the request payload: the raw POST body, or for a GET the
+// base64url-decoded `p` query parameter (padding optional). This gives every
+// POST route a GET form for clients that can only issue GETs.
+func effectiveBody(r *http.Request) ([]byte, error) {
+	if r.Method == http.MethodGet {
+		p := r.URL.Query().Get("p")
+		if p == "" {
+			return nil, nil
+		}
+		return base64.RawURLEncoding.DecodeString(strings.TrimRight(p, "="))
+	}
+	return io.ReadAll(io.LimitReader(r.Body, 1<<20))
 }
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -284,12 +343,17 @@ type execResp struct {
 }
 
 func handleExec(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		http.Error(w, "POST or GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := effectiveBody(r)
+	if err != nil {
+		http.Error(w, "invalid base64url in p", http.StatusBadRequest)
 		return
 	}
 	var req execReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Cmd == "" {
+	if json.Unmarshal(body, &req) != nil || req.Cmd == "" {
 		http.Error(w, "body must be JSON {\"cmd\":\"...\"}", http.StatusBadRequest)
 		return
 	}
@@ -337,11 +401,17 @@ type session struct {
 	ptmx *os.File
 	cmd  *exec.Cmd
 
-	mu     sync.Mutex
-	buf    []byte
-	closed bool
-	notify chan struct{} // signalled when new data arrives or the shell exits
+	mu      sync.Mutex
+	buf     []byte
+	closed  bool
+	file    *os.File      // per-session output log, kept after the session ends
+	lastUse time.Time     // for the idle reaper
+	notify  chan struct{} // signalled when new data arrives or the shell exits
 }
+
+// sessionBufMax bounds the in-memory output buffer; older bytes are dropped from
+// the front once it is exceeded (the full stream is still on disk).
+const sessionBufMax = 512 << 10 // 512 KB
 
 var (
 	sessMu   sync.Mutex
@@ -349,11 +419,32 @@ var (
 	seq      int
 )
 
+// aliveSessionCount counts non-closed sessions. Call with sessMu held.
+func aliveSessionCount() int {
+	n := 0
+	for _, s := range sessions {
+		s.mu.Lock()
+		if !s.closed {
+			n++
+		}
+		s.mu.Unlock()
+	}
+	return n
+}
+
 func handleSessions(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		http.Error(w, "POST or GET only", http.StatusMethodNotAllowed)
 		return
 	}
+	sessMu.Lock()
+	if aliveSessionCount() >= maxSessions {
+		sessMu.Unlock()
+		http.Error(w, "too many sessions", http.StatusTooManyRequests)
+		return
+	}
+	sessMu.Unlock()
+
 	c := exec.Command(shell, "-i")
 	c.Env = append(os.Environ(), "TERM=xterm-256color")
 	ptmx, err := pty.Start(c)
@@ -364,7 +455,9 @@ func handleSessions(w http.ResponseWriter, r *http.Request) {
 	sessMu.Lock()
 	seq++
 	id := "s" + strconv.Itoa(seq)
-	s := &session{id: id, ptmx: ptmx, cmd: c, notify: make(chan struct{}, 1)}
+	f, _ := os.OpenFile(filepath.Join(sessionDir, id+"-"+randID(4)+".log"),
+		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	s := &session{id: id, ptmx: ptmx, cmd: c, file: f, lastUse: time.Now(), notify: make(chan struct{}, 1)}
 	sessions[id] = s
 	sessMu.Unlock()
 
@@ -380,16 +473,65 @@ func (s *session) pump() {
 		if n > 0 {
 			s.mu.Lock()
 			s.buf = append(s.buf, b[:n]...)
+			if len(s.buf) > sessionBufMax {
+				s.buf = append([]byte(nil), s.buf[len(s.buf)-sessionBufMax:]...)
+			}
+			s.lastUse = time.Now()
+			if s.file != nil {
+				_, _ = s.file.Write(b[:n])
+			}
 			s.mu.Unlock()
 			s.signal()
 		}
 		if err != nil {
 			s.mu.Lock()
 			s.closed = true
+			if s.file != nil {
+				_ = s.file.Close() // flush and release; the file stays on disk
+				s.file = nil
+			}
 			s.mu.Unlock()
 			s.signal()
 			return
 		}
+	}
+}
+
+// touch marks a session as recently active, for the idle reaper.
+func touch(s *session) {
+	s.mu.Lock()
+	s.lastUse = time.Now()
+	s.mu.Unlock()
+}
+
+// reaper closes idle sessions and conversations once a minute.
+func reaper() {
+	for range time.NewTicker(time.Minute).C {
+		now := time.Now()
+
+		sessMu.Lock()
+		for id, s := range sessions {
+			s.mu.Lock()
+			idle := now.Sub(s.lastUse) > idleTimeout
+			s.mu.Unlock()
+			if idle {
+				s.ptmx.Close()
+				if s.cmd.Process != nil {
+					_ = s.cmd.Process.Kill()
+				}
+				delete(sessions, id)
+			}
+		}
+		sessMu.Unlock()
+
+		replMu.Lock()
+		for id, rp := range repls {
+			if now.Sub(time.Unix(0, rp.lastUse.Load())) > idleTimeout {
+				rp.close()
+				delete(repls, id)
+			}
+		}
+		replMu.Unlock()
 	}
 }
 
@@ -416,8 +558,18 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
-	case action == "input" && r.Method == http.MethodPost:
-		data, _ := io.ReadAll(r.Body)
+	case action == "input" && (r.Method == http.MethodPost || r.Method == http.MethodGet):
+		var data []byte
+		if r.Method == http.MethodGet {
+			var err error
+			if data, err = effectiveBody(r); err != nil {
+				http.Error(w, "invalid base64url in p", http.StatusBadRequest)
+				return
+			}
+		} else {
+			data, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		}
+		touch(s)
 		if _, err := s.ptmx.Write(data); err != nil {
 			http.Error(w, "write: "+err.Error(), http.StatusInternalServerError)
 			return
@@ -426,6 +578,13 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 
 	case action == "output" && r.Method == http.MethodGet:
 		waitMs, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+		if waitMs > 15000 { // cap long-polls; clamp rather than error
+			waitMs = 15000
+		}
+		if waitMs < 0 {
+			waitMs = 0
+		}
+		touch(s)
 		s.readOutput(w, waitMs)
 
 	case action == "" && r.Method == http.MethodDelete:
@@ -437,7 +596,7 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 
 	default:
-		http.Error(w, "use POST /input, GET /output, or DELETE /sessions/{id}", http.StatusBadRequest)
+		http.Error(w, "use POST/GET /input, GET /output, or DELETE /sessions/{id}", http.StatusBadRequest)
 	}
 }
 

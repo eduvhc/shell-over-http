@@ -17,6 +17,9 @@ grants. Every launch option below is optional.
 | `-addr <host:port>` | `127.0.0.1:0` | Listen address. Port `0` picks a free port. If a fixed port is already taken, it falls back to a free one. Bind `0.0.0.0` to accept non-loopback connections (see [Security](#security)). |
 | `-shell <path>` | auto-detect | Shell to run. Overrides detection. |
 | `-expose <provider>` | `none` | Publish through a tunnel: `none`, `cloudflare`, `ngrok`, or `tailscale`. See [Exposing](#exposing). |
+| `-idle-timeout <dur>` | `30m` | Close a session (a `/run` conversation or a `/sessions` PTY) after this long with no activity. Accepts Go durations, e.g. `45m`, `2h`. |
+| `-max-sessions <n>` | `8` | Max concurrent sessions, enforced separately for `/run` and `/sessions`. Over the cap, creation returns `429`. |
+| `-session-dir <path>` | `$TMPDIR/shell-over-http-sessions` | Directory for per-session output logs (see [Session output logs](#session-output-logs)). |
 | `-version` | — | Print the version and exit. |
 | `-h`, `-help` | — | Print flag usage and exit. |
 
@@ -34,14 +37,43 @@ grants. Every launch option below is optional.
 - **Set `SHELL_HTTP_TOKEN`** → that value is used and the banner shows only a
   short non-reversible fingerprint, so logs never carry the secret.
 
-Send the token on **every** request, as either header:
+Send the token on **every** request (except `GET /health`). Four forms are
+accepted, in this order of preference:
 
 ```
-X-Token: <token>
+/t/<token>/run            # path prefix (preferred)
+X-Token: <token>          # header
 Authorization: Bearer <token>
+?token=<token>            # query parameter
 ```
 
-`GET /health` is the only route that needs no token.
+The path-prefix form works on any route: `/t/<token>/sessions/{id}/output`,
+`/t/<token>/exec`, and so on. The server strips `/t/<token>` before routing and
+logging, so the token never reaches request logs.
+
+> The URL forms (`/t/<token>/…` and `?token=`) exist for clients that cannot set
+> headers. A token in a URL can still be recorded by intermediaries (proxies,
+> browser history). Prefer the header forms where you can.
+
+## GET form for every POST route
+
+Every `POST` route also answers `GET`, taking the request body as a
+**base64url-encoded JSON string** in the `p` query parameter (padding optional):
+
+| POST | Equivalent GET |
+|------|----------------|
+| `POST /run` | `GET /run?p=<base64url>` |
+| `POST /exec` | `GET /exec?p=<base64url>` |
+| `POST /sessions` | `GET /sessions?p=<base64url>` (body ignored; `p` optional) |
+| `POST /sessions/{id}/input` | `GET /sessions/{id}/input?p=<base64url>` (`p` encodes the raw bytes) |
+
+Same status codes and response bodies as the POST form. Invalid base64url in `p`
+returns `400`. Example:
+
+```bash
+P=$(printf '%s' '{"input":"uname -a"}' | base64 | tr '+/' '-_' | tr -d '=')
+curl -s "http://127.0.0.1:8080/t/<token>/run?p=$P"
+```
 
 ## Shell auto-detection
 
@@ -143,6 +175,19 @@ curl -s -H "X-Token:$TOKEN" -X POST --data-binary $'top\n' $U/sessions/$ID/input
 curl -s -H "X-Token:$TOKEN" "$U/sessions/$ID/output?wait=800"   # raw bytes
 curl -s -H "X-Token:$TOKEN" -X DELETE $U/sessions/$ID
 ```
+
+- `GET /sessions/{id}/output?wait=<ms>` long-polls for new bytes. `wait` is
+  capped at **15000 ms**; larger values are clamped, not rejected.
+- The in-memory output buffer holds up to **512 KB** per session; older bytes are
+  dropped from the front once exceeded. The full stream is still on disk.
+
+### Session output logs
+
+Each PTY session appends its raw output to a per-session file under
+`-session-dir` (default `$TMPDIR/shell-over-http-sessions`) as bytes arrive. The
+files are **kept after the session ends**. Sessions are also reaped after
+`-idle-timeout` of inactivity, and creation is refused with `429` once
+`-max-sessions` live sessions exist.
 
 ### `GET /` — browser terminal
 

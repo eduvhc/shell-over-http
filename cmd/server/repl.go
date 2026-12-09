@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/creack/pty"
@@ -40,6 +41,7 @@ type repl struct {
 	mkA, mkB, marker string
 	mu               sync.Mutex // one command at a time per session
 	alive            bool
+	lastUse          atomic.Int64 // unix nanos; read lock-free by the idle reaper
 }
 
 var (
@@ -54,6 +56,17 @@ func randID(n int) string {
 	return hex.EncodeToString(b)
 }
 
+// aliveReplCount counts live conversations. Call with replMu held.
+func aliveReplCount() int {
+	n := 0
+	for _, r := range repls {
+		if r.alive {
+			n++
+		}
+	}
+	return n
+}
+
 // getOrCreateREPL returns the session named id, starting a shell for it on
 // first use. An empty id gets a generated one.
 func getOrCreateREPL(id string) (*repl, error) {
@@ -64,7 +77,11 @@ func getOrCreateREPL(id string) (*repl, error) {
 		id = "r" + strconv.Itoa(replSeq)
 	}
 	if r, ok := repls[id]; ok && r.alive {
+		r.lastUse.Store(time.Now().UnixNano())
 		return r, nil
+	}
+	if aliveReplCount() >= maxSessions {
+		return nil, errCapacity
 	}
 
 	// Non-interactive shell (no prompt), on a PTY (no hidden buffering).
@@ -85,6 +102,7 @@ func getOrCreateREPL(id string) (*repl, error) {
 		marker: mkA + mkB,
 		alive:  true,
 	}
+	r.lastUse.Store(time.Now().UnixNano())
 	// First turn turns off terminal echo so later commands aren't mirrored into
 	// the output; its own noise is swallowed by syncing on the marker.
 	if _, _, _, err := r.run("stty -echo 2>/dev/null", 5*time.Second); err != nil {
@@ -98,6 +116,7 @@ func getOrCreateREPL(id string) (*repl, error) {
 // run feeds one input to the shell and collects everything it prints until the
 // command finishes, returning clean output and the exit code.
 func (r *repl) run(input string, timeout time.Duration) (out string, exit int, timedOut bool, err error) {
+	r.lastUse.Store(time.Now().UnixNano())
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
@@ -165,12 +184,17 @@ type runResp struct {
 }
 
 func handleRun(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+	if r.Method != http.MethodPost && r.Method != http.MethodGet {
+		http.Error(w, "POST or GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	body, err := effectiveBody(r)
+	if err != nil {
+		http.Error(w, "invalid base64url in p", http.StatusBadRequest)
 		return
 	}
 	var req runReq
-	if err := decodeJSON(r, &req); err != nil || req.Input == "" {
+	if json.Unmarshal(body, &req) != nil || req.Input == "" {
 		http.Error(w, `body must be JSON {"input":"...","session":"optional"}`, http.StatusBadRequest)
 		return
 	}
@@ -180,6 +204,10 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rp, err := getOrCreateREPL(req.Session)
+	if err == errCapacity {
+		http.Error(w, "too many sessions", http.StatusTooManyRequests)
+		return
+	}
 	if err != nil {
 		writeJSON(w, runResp{Error: "start shell: " + err.Error(), Exit: -1})
 		return
@@ -209,13 +237,4 @@ func handleRunSession(w http.ResponseWriter, r *http.Request) {
 	}
 	rp.close()
 	w.WriteHeader(http.StatusNoContent)
-}
-
-func decodeJSON(r *http.Request, v interface{}) error {
-	defer r.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(data, v)
 }
