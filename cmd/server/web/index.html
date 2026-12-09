@@ -6,69 +6,82 @@
 <title>shell-over-http</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght@400;700&family=Ubuntu:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Ubuntu+Mono:wght@400;700&family=Ubuntu:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
-    --term:#300a24;            /* Ubuntu terminal aubergine */
-    --chrome:#2c2c2c;          /* GNOME header bar */
-    --chrome-hi:#3a3a3a;
-    --fg:#e6e6e6;              /* near-white text */
-    --dim:#9c8a97;            /* muted aubergine-grey */
-    --green:#8ae234;          /* user@host */
-    --blue:#729fcf;           /* path */
-    --red:#ef5350;            /* error / close */
-    --yellow:#fce94f;
+    /* Default theme (ubuntu); overridden at runtime by the theme picker. */
+    --term:#300a24; --chrome:#2c2c2c; --chrome-hi:#3a3a3a;
+    --fg:#e6e6e6; --dim:#9c8a97;
+    --green:#8ae234; --blue:#729fcf; --red:#ef5350; --yellow:#fce94f;
+    --scroll:#5a2a4a; --glow:0 0 1px rgba(255,255,255,.05);
   }
   * { box-sizing:border-box; }
   html,body { height:100%; margin:0; }
-  body {
-    background:
-      radial-gradient(1200px 800px at 70% -10%, #3a1230 0%, #1d0617 60%, #120410 100%);
-    display:flex; align-items:center; justify-content:center; padding:24px;
-    font-family:"Ubuntu", system-ui, sans-serif; color:var(--fg);
-  }
+  body { background:var(--term); color:var(--fg); font-family:"Ubuntu", system-ui, sans-serif; }
 
-  .window {
-    width:min(960px, 100%); height:min(74vh, 720px);
-    display:flex; flex-direction:column;
-    border-radius:10px 10px 8px 8px; overflow:hidden;
-    box-shadow:0 30px 60px -20px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.04);
-  }
+  /* Fullscreen by default: the terminal fills the whole viewport. */
+  .window { width:100vw; height:100vh; height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
 
-  /* GNOME-style header bar: title centred, window buttons on the right */
-  .titlebar {
-    height:38px; flex:0 0 38px; background:linear-gradient(var(--chrome-hi), var(--chrome));
-    display:grid; grid-template-columns:1fr auto 1fr; align-items:center;
-    padding:0 10px; user-select:none; border-bottom:1px solid #1a1a1a;
+  /* Personal top bar: brand · live status · theme · one real fullscreen button. */
+  .bar {
+    height:40px; flex:0 0 40px; background:linear-gradient(var(--chrome-hi), var(--chrome));
+    display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:12px;
+    padding:0 14px; user-select:none; border-bottom:1px solid rgba(0,0,0,.35);
   }
-  .titlebar .title {
-    grid-column:2; font-size:13.5px; color:#d6d6d6; letter-spacing:.2px;
+  .brand { display:flex; align-items:center; gap:9px; font-size:13.5px; font-weight:600; color:var(--fg); letter-spacing:.2px; }
+  .brand .mark { color:var(--green); font-weight:700; }
+  .dot { width:9px; height:9px; border-radius:50%; background:var(--dim); transition:.2s; }
+  .dot.on { background:var(--green); box-shadow:0 0 8px var(--green); }
+  .status {
+    justify-self:center; font-family:"Ubuntu Mono", monospace; font-size:12.5px; color:var(--dim);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:60vw;
   }
-  .titlebar .btns { grid-column:3; justify-self:end; display:flex; gap:8px; }
-  .titlebar .btn {
-    width:22px; height:22px; border-radius:50%; display:grid; place-items:center;
-    background:#3f3f3f; color:#cfcfcf; font-size:12px; line-height:1;
+  .right { justify-self:end; display:flex; align-items:center; gap:10px; }
+  .label { font-size:11.5px; color:var(--fg); opacity:.6; }
+
+  /* Fixed, high-contrast palette so the picker is readable on every theme. */
+  #theme {
+    background:#1b1b1b; color:#f0f0f0; border:1px solid rgba(255,255,255,.25); border-radius:6px;
+    font-family:"Ubuntu", system-ui, sans-serif; font-size:12.5px; font-weight:500; padding:3px 8px; cursor:pointer;
   }
-  .titlebar .btn.close { background:#c94a3f; color:#511; }
+  #theme option { background:#1b1b1b; color:#f0f0f0; }
+  #theme:hover { border-color:rgba(255,255,255,.45); }
+  #theme:focus { outline:none; border-color:var(--blue); }
+
+  .icon {
+    display:grid; place-items:center; width:30px; height:26px; border-radius:6px;
+    background:rgba(127,127,127,.18); color:var(--fg); border:1px solid rgba(127,127,127,.3);
+    font-size:15px; line-height:1; cursor:pointer;
+  }
+  .icon:hover { background:rgba(127,127,127,.4); }
 
   .screen {
     flex:1; min-height:0; background:var(--term); color:var(--fg);
     font-family:"Ubuntu Mono", ui-monospace, Menlo, Consolas, monospace;
-    font-size:15px; line-height:1.45; padding:12px 14px 16px;
-    overflow:auto; white-space:pre-wrap; word-break:break-word;
-    text-shadow:0 0 1px rgba(255,255,255,.05);
+    font-size:15px; line-height:1.45; padding:12px 16px 18px;
+    overflow:auto; white-space:pre-wrap; word-break:break-word; text-shadow:var(--glow);
   }
   .screen::-webkit-scrollbar { width:10px; }
-  .screen::-webkit-scrollbar-thumb { background:#5a2a4a; border-radius:10px; }
+  .screen::-webkit-scrollbar-thumb { background:var(--scroll); border-radius:10px; }
+  .screen { scrollbar-color:var(--scroll) transparent; }
 
   .u { color:var(--green); font-weight:700; }   /* user@host */
   .p { color:var(--blue);  font-weight:700; }   /* path */
   .s { color:var(--fg); }                        /* $ / # */
-  .s.bad { color:var(--red); }                    /* $ after a failed command */
+  .s.bad { color:var(--red); }                   /* sign after a failed command */
   .dim { color:var(--dim); }
   .grn { color:var(--green); } .red { color:var(--red); } .yel { color:var(--yellow); } .blue { color:var(--blue); }
 
-  /* current input line */
+  /* Shell syntax highlighting (highlight.js tokens), mapped to the live theme. */
+  .hljs { color:var(--fg); }
+  .hljs-built_in, .hljs-keyword, .hljs-name { color:var(--blue); }
+  .hljs-string, .hljs-meta .hljs-string { color:var(--yellow); }
+  .hljs-variable, .hljs-template-variable, .hljs-subst { color:var(--green); }
+  .hljs-comment { color:var(--dim); font-style:italic; }
+  .hljs-number, .hljs-literal { color:var(--blue); }
+  .hljs-operator, .hljs-punctuation { color:var(--dim); }
+  .hljs-title, .hljs-section { color:var(--green); }
+
   #line { display:inline; }
   #typed { white-space:pre-wrap; }
   .cursor {
@@ -81,49 +94,104 @@
   #hidden { position:absolute; left:-9999px; top:0; width:1px; height:1px; opacity:0; }
 
   @media (prefers-reduced-motion: reduce) { .cursor { animation:none; } }
-  @media (max-width:560px){ .window{ height:86vh; } .screen{ font-size:13.5px; } }
+  @media (max-width:620px) { .screen { font-size:13.5px; } .status { display:none; } .label { display:none; } }
 </style>
 </head>
 <body>
   <div class="window">
-    <div class="titlebar">
-      <div class="title" id="title">shell-over-http</div>
-      <div class="btns">
-        <span class="btn" title="minimize">&#8211;</span>
-        <span class="btn" title="maximize">&#9633;</span>
-        <span class="btn close" title="close">&#10005;</span>
+    <div class="bar">
+      <div class="brand"><span class="dot" id="dot"></span><span class="mark">&#10095;</span>&nbsp;shell-over-http</div>
+      <div class="status" id="status">not connected</div>
+      <div class="right">
+        <span class="label">theme</span>
+        <select id="theme" title="Terminal theme"></select>
+        <button class="icon" id="maxBtn" title="Fullscreen">&#9974;</button>
       </div>
     </div>
     <div class="screen" id="screen"></div>
   </div>
   <input id="hidden" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
 <script>
 (() => {
   const screen = document.getElementById('screen');
   const hidden = document.getElementById('hidden');
-  const titleEl = document.getElementById('title');
+  const statusEl = document.getElementById('status');
+  const dot = document.getElementById('dot');
+  const themeSel = document.getElementById('theme');
+  const maxBtn = document.getElementById('maxBtn');
+
+  // ----- themes -----
+  const THEMES = {
+    ubuntu:    { term:'#300a24', chrome:'#2c2c2c', chromeHi:'#3a3a3a', fg:'#e6e6e6', dim:'#9c8a97', green:'#8ae234', blue:'#729fcf', red:'#ef5350', yellow:'#fce94f', scroll:'#5a2a4a', glow:'0 0 1px rgba(255,255,255,.05)' },
+    dark:      { term:'#1e1e1e', chrome:'#323233', chromeHi:'#3c3c3d', fg:'#d4d4d4', dim:'#808080', green:'#4ec9b0', blue:'#569cd6', red:'#f14c4c', yellow:'#dcdcaa', scroll:'#4a4a4a', glow:'none' },
+    dracula:   { term:'#282a36', chrome:'#21222c', chromeHi:'#2b2d3a', fg:'#f8f8f2', dim:'#6272a4', green:'#50fa7b', blue:'#8be9fd', red:'#ff5555', yellow:'#f1fa8c', scroll:'#44475a', glow:'none' },
+    solarized: { term:'#002b36', chrome:'#073642', chromeHi:'#0a4250', fg:'#93a1a1', dim:'#586e75', green:'#859900', blue:'#268bd2', red:'#dc322f', yellow:'#b58900', scroll:'#0a4250', glow:'none' },
+    nord:      { term:'#2e3440', chrome:'#272c36', chromeHi:'#323845', fg:'#d8dee9', dim:'#4c566a', green:'#a3be8c', blue:'#88c0d0', red:'#bf616a', yellow:'#ebcb8b', scroll:'#434c5e', glow:'none' },
+    matrix:    { term:'#000600', chrome:'#061206', chromeHi:'#0a1c0a', fg:'#00ff66', dim:'#1f7a3a', green:'#00ff66', blue:'#00cc55', red:'#ff3b3b', yellow:'#b6ff00', scroll:'#0a3d1a', glow:'0 0 6px rgba(0,255,105,.45)' },
+    amber:     { term:'#1a1200', chrome:'#241a05', chromeHi:'#2e2208', fg:'#ffb000', dim:'#8a5e00', green:'#ffcc33', blue:'#ff9e00', red:'#ff5b2e', yellow:'#ffd866', scroll:'#4a3400', glow:'0 0 6px rgba(255,176,0,.35)' },
+    light:     { term:'#fdf6e3', chrome:'#e7e0cc', chromeHi:'#efe8d4', fg:'#586e75', dim:'#93a1a1', green:'#4e8b00', blue:'#2277cc', red:'#d33', yellow:'#9a7d00', scroll:'#d6cdb0', glow:'none' },
+  };
+
+  function applyTheme(name) {
+    const t = THEMES[name] || THEMES.ubuntu;
+    const r = document.documentElement.style;
+    for (const [k, cssVar] of [['term','--term'],['chrome','--chrome'],['chromeHi','--chrome-hi'],['fg','--fg'],['dim','--dim'],['green','--green'],['blue','--blue'],['red','--red'],['yellow','--yellow'],['scroll','--scroll'],['glow','--glow']])
+      r.setProperty(cssVar, t[k]);
+    localStorage.setItem('soh_theme', name);
+    if (themeSel.value !== name) themeSel.value = name;
+  }
+
+  Object.keys(THEMES).forEach(name => {
+    const o = document.createElement('option');
+    o.value = name; o.textContent = name;
+    themeSel.appendChild(o);
+  });
+  const savedTheme = localStorage.getItem('soh_theme');
+  applyTheme(THEMES[savedTheme] ? savedTheme : 'ubuntu');
+  themeSel.addEventListener('change', () => { applyTheme(themeSel.value); focusInput(); });
+
+  // real fullscreen toggle (the only window button; the rest were fake)
+  maxBtn.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
+    } catch (_) {}
+    focusInput();
+  });
+  document.addEventListener('fullscreenchange', () => {
+    maxBtn.innerHTML = document.fullscreenElement ? '&#9973;' : '&#9974;';
+  });
 
   // ----- state -----
   let token = '';
   let session = 'web-' + Math.random().toString(36).slice(2, 8);
   let who = { user: 'user', host: 'shell-over-http', home: '/root', cwd: '/root', uname: 'GNU/Linux' };
   let lastExit = 0;
-  let mode = 'login';           // 'login' (hidden token entry) | 'shell'
-  let buffer = '';              // current line contents
+  let mode = 'login';
+  let buffer = '';
   let history = [], hIdx = 0;
   let busy = false;
 
   // ----- helpers -----
   const esc = s => s.replace(/[&<>]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;' }[c]));
-  function write(html) {
-    const span = document.createElement('span');
-    span.innerHTML = html;
-    screen.insertBefore(span, line.wrap);
-    scroll();
+  // Syntax-highlight a shell command with highlight.js, falling back to plain
+  // text if the library didn't load.
+  function hl(s) {
+    if (window.hljs) { try { return hljs.highlight(s, { language:'bash', ignoreIllegal:true }).value; } catch (_) {} }
+    return esc(s);
   }
+  function write(html) { const sp = document.createElement('span'); sp.innerHTML = html; screen.insertBefore(sp, line.wrap); scroll(); }
   function writeln(html='') { write(html + '\n'); }
   function scroll() { screen.scrollTop = screen.scrollHeight; }
+  function clearScreen() { [...screen.childNodes].forEach(n => { if (n !== line.wrap) screen.removeChild(n); }); }
+
+  function setStatus() {
+    const connected = mode === 'shell';
+    dot.classList.toggle('on', connected);
+    statusEl.textContent = connected ? `${who.user}@${who.host}:${shortPath()}` : 'not connected';
+  }
 
   function shortPath() {
     let c = who.cwd;
@@ -139,10 +207,8 @@
            `<span class="${sCls}">${sign}</span> `;
   }
 
-  // the live input line (prompt + typed + cursor), always the last node
   const line = (() => {
-    const wrap = document.createElement('span');
-    wrap.id = 'line';
+    const wrap = document.createElement('span'); wrap.id = 'line';
     const pr = document.createElement('span'); pr.id = 'ps1';
     const ty = document.createElement('span'); ty.id = 'typed';
     const cur = document.createElement('span'); cur.className = 'cursor';
@@ -154,25 +220,23 @@
   function render() {
     if (mode === 'login') {
       line.pr.innerHTML = '<span class="dim">token:</span> ';
-      line.ty.textContent = '';                 // password: no echo, like a real TTY
+      line.ty.textContent = '';                 // password: no echo
     } else {
       line.pr.innerHTML = promptHTML();
-      line.ty.textContent = buffer;
+      line.ty.innerHTML = hl(buffer);           // live syntax highlighting
     }
     scroll();
   }
 
   // ----- network -----
-  async function run(input, { silent=false } = {}) {
+  async function run(input) {
     const res = await fetch('/run', {
-      method:'POST',
-      headers:{ 'X-Token':token, 'Content-Type':'application/json' },
+      method:'POST', headers:{ 'X-Token':token, 'Content-Type':'application/json' },
       body:JSON.stringify({ session, input }),
     });
     if (res.status === 401) return { unauthorized:true };
     return res.json();
   }
-
   async function probe() {
     const r = await run(`whoami; hostname; printf '%s\\n' "$HOME"; pwd; uname -sr`);
     if (r.unauthorized) return false;
@@ -180,7 +244,6 @@
     who = { user:L[0]||'user', host:(L[1]||'host').split('.')[0], home:L[2]||'/', cwd:L[3]||'/', uname:L[4]||'GNU/Linux' };
     return true;
   }
-
   async function refreshCwd() {
     const r = await run('pwd');
     if (!r.unauthorized && r.output) who.cwd = r.output.trim() || who.cwd;
@@ -191,9 +254,9 @@
     writeln('<span class="dim">shell-over-http &#8212; a shell, served over HTTP</span>');
     writeln();
     writeln('Connect with your server token. It is not echoed as you type.');
+    writeln('<span class="dim">Tip: pick a theme top-right, or type `theme` once connected.</span>');
     writeln();
   }
-
   function motd() {
     const now = new Date().toString().replace(/ \(.*\)$/, '');
     writeln(`Welcome to <span class="grn">${esc(who.host)}</span> (${esc(who.uname)})`);
@@ -202,83 +265,97 @@
     writeln();
     writeln(`<span class="dim">Last login: ${esc(now)} from http</span>`);
     writeln();
-    titleEl.textContent = `${who.user}@${who.host}: ${shortPath()}`;
+    setStatus();
   }
 
   async function submitLogin() {
     const t = hidden.value; hidden.value = ''; buffer = '';
     token = t;
-    writeln('<span class="dim">token:</span>');        // echo the (blank) line like a TTY
+    writeln('<span class="dim">token:</span>');
     if (!t) { writeln('Login incorrect'); writeln(); render(); return; }
     busy = true; render();
     const ok = await probe();
     busy = false;
-    if (!ok) { token=''; writeln('<span class="red">Login incorrect</span>'); writeln(); mode='login'; render(); return; }
+    if (!ok) { token=''; writeln('<span class="red">Login incorrect</span>'); writeln(); mode='login'; setStatus(); render(); return; }
     mode = 'shell';
     motd();
     render();
   }
 
+  function handleBuiltin(cmd) {
+    const parts = cmd.trim().split(/\s+/);
+    if (parts[0] === 'clear') { clearScreen(); return true; }
+    if (parts[0] === 'logout' || parts[0] === 'exit') {
+      writeln('<span class="dim">logout</span>'); writeln();
+      token=''; mode='login'; setStatus(); return true;
+    }
+    if (parts[0] === 'theme') {
+      const names = Object.keys(THEMES);
+      if (!parts[1]) {
+        const cur = localStorage.getItem('soh_theme') || 'ubuntu';
+        writeln('themes: ' + names.map(n => n===cur ? `<span class="grn">${n}</span>` : n).join('  '));
+        writeln('<span class="dim">usage: theme &lt;name&gt;</span>');
+      } else if (THEMES[parts[1]]) {
+        applyTheme(parts[1]); writeln(`theme &#8594; <span class="grn">${esc(parts[1])}</span>`);
+      } else {
+        writeln(`<span class="red">no such theme: ${esc(parts[1])}</span>`);
+        writeln('<span class="dim">try: ' + names.join(', ') + '</span>');
+      }
+      writeln(); return true;
+    }
+    return false;
+  }
+
   async function submitCommand() {
     const cmd = hidden.value; hidden.value = ''; buffer = '';
-    // freeze the prompt+command into the scrollback
-    writeln(promptHTML() + esc(cmd));
+    writeln(promptHTML() + hl(cmd));                 // freeze highlighted command into scrollback
     if (!cmd.trim()) { render(); return; }
     history.push(cmd); hIdx = history.length;
-    if (cmd.trim() === 'clear') {
-      [...screen.childNodes].forEach(n => { if (n !== line.wrap) screen.removeChild(n); });
-      render(); return;
-    }
-    if (cmd.trim() === 'logout' || cmd.trim() === 'exit') {
-      writeln('<span class="dim">logout</span>'); writeln();
-      token=''; mode='login'; who={ ...who }; render(); return;
-    }
+    if (handleBuiltin(cmd)) { render(); return; }
+
     busy = true; render();
     const r = await run(cmd);
     busy = false;
-    if (r.unauthorized) { writeln('<span class="red">session expired &#8212; token rejected</span>'); token=''; mode='login'; render(); return; }
+    if (r.unauthorized) { writeln('<span class="red">session expired &#8212; token rejected</span>'); token=''; mode='login'; setStatus(); render(); return; }
     let out = r.output || '';
     if (out && !out.endsWith('\n')) out += '\n';
     if (out) write(esc(out));
     if (r.timeout) writeln('<span class="yel">[timed out]</span>');
     lastExit = typeof r.exit === 'number' ? r.exit : 0;
     await refreshCwd();
-    titleEl.textContent = `${who.user}@${who.host}: ${shortPath()}`;
+    setStatus();
     render();
   }
 
   // ----- input handling -----
   function focusInput() { hidden.focus({ preventScroll:true }); }
-  // Keep the hidden input focused so typing always lands there.
-  document.addEventListener('mouseup', () => { if (!window.getSelection().toString()) focusInput(); });
-  document.addEventListener('keydown', () => { if (document.activeElement !== hidden) focusInput(); }, true);
+  document.addEventListener('mouseup', e => {
+    if (e.target.closest('.bar')) return;
+    if (!window.getSelection().toString()) focusInput();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.target.closest('.bar')) return;
+    if (document.activeElement !== hidden) focusInput();
+  }, true);
   window.addEventListener('focus', focusInput);
   hidden.addEventListener('blur', () => screen.classList.add('blur'));
   hidden.addEventListener('focus', () => screen.classList.remove('blur'));
 
-  // The hidden input holds the real text natively (robust across browsers and
-  // automation); we mirror its value into the visible line.
   function setLine(v) { hidden.value = v; buffer = v; render(); }
-
   hidden.addEventListener('input', () => { buffer = hidden.value; render(); });
 
   hidden.addEventListener('keydown', async (e) => {
     if (busy && e.key !== 'Enter') { e.preventDefault(); return; }
-
     if (e.key === 'Enter') {
       e.preventDefault();
       if (busy) return;
       if (mode === 'login') await submitLogin(); else await submitCommand();
       return;
     }
-    if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) {
-      e.preventDefault();
-      [...screen.childNodes].forEach(n => { if (n !== line.wrap) screen.removeChild(n); });
-      render(); return;
-    }
+    if (e.ctrlKey && (e.key === 'l' || e.key === 'L')) { e.preventDefault(); clearScreen(); render(); return; }
     if (e.ctrlKey && (e.key === 'c' || e.key === 'C')) {
       e.preventDefault();
-      if (mode === 'shell') writeln(promptHTML() + esc(hidden.value) + '^C');
+      if (mode === 'shell') writeln(promptHTML() + hl(hidden.value) + '^C');
       setLine(''); return;
     }
     if (e.ctrlKey && (e.key === 'u' || e.key === 'U')) { e.preventDefault(); setLine(''); return; }
@@ -288,6 +365,7 @@
 
   // ----- boot -----
   banner();
+  setStatus();
   render();
   focusInput();
 })();

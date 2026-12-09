@@ -8,7 +8,7 @@
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Platform: Linux · macOS · WSL](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20WSL-555)
 
-![The browser UI, styled as a real Ubuntu terminal](docs/chat-ui.jpg)
+![shell-over-http, a browser terminal styled like Ubuntu's](docs/screenshot.jpg)
 
 </div>
 
@@ -51,8 +51,9 @@ curl -s -H "X-Token: $SHELL_HTTP_TOKEN" \
   variables persist across requests. Output comes back clean: no prompt, no
   echoed command, no ANSI noise, plus the real exit code.
 - **A terminal in the browser** — `GET /` serves a self-contained UI (embedded
-  in the binary) styled as a real Ubuntu terminal: token login, live bash
-  prompt that tracks your cwd, command history, `clear` / `logout`.
+  in the binary) styled as a real terminal: token login, a live bash prompt that
+  tracks your cwd, shell **syntax highlighting**, command history,
+  `clear` / `logout`, fullscreen by default, and **eight switchable themes**.
 - **Cross-platform** — one static binary on Linux, macOS, and WSL. Auto-detects
   your shell, so zsh behaves like zsh and bash like bash.
 - **Exposable** — publish it through Cloudflare, ngrok, or Tailscale with one
@@ -60,6 +61,21 @@ curl -s -H "X-Token: $SHELL_HTTP_TOKEN" \
 - **Honest by default** — binds to loopback, refuses to start without a token,
   and prints exactly what it grants in a startup banner.
 - **Small** — a few hundred lines of Go, one dependency (`creack/pty`).
+
+## Themes
+
+The browser terminal fills the viewport and ships with eight themes. Pick one
+from the title bar, or type `theme <name>` once connected — your choice is
+remembered in the browser. Syntax highlighting adapts to whichever theme is
+active.
+
+| Dracula | Matrix |
+|:---:|:---:|
+| ![Dracula theme](docs/theme-dracula.jpg) | ![Matrix theme](docs/theme-matrix.jpg) |
+| **Light** | **Ubuntu** (default) |
+| ![Light theme](docs/theme-light.jpg) | ![Ubuntu theme](docs/screenshot.jpg) |
+
+Also included: `dark`, `solarized`, `nord`, `amber`.
 
 ## The interfaces
 
