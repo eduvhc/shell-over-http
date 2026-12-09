@@ -5,6 +5,11 @@ output back — like a chat with a terminal that remembers what you did. Any
 client that can reach it and knows the token can use it: an agent, a bot,
 `curl`, your own tooling. No SSH involved; HTTP is the whole protocol.
 
+Open the server's URL in a browser and you get a real terminal — a built-in
+web UI (embedded in the binary) that logs in with your token and drives `/run`:
+
+![The browser UI, styled as a real terminal](docs/chat-ui.jpg)
+
 > **This serves a shell on purpose.** There is no allow-list and no sandbox:
 > the token is the only gate, and whoever holds it gets a full shell as the
 > user running the process — `shutdown`, `rm -rf`, any file that user can
@@ -19,11 +24,13 @@ client that can reach it and knows the token can use it: an agent, a bot,
 | **`POST /run`** | **conversational**           | **The main one. One turn in, output + exit code out; the shell keeps cwd/env/vars across turns.** |
 | `POST /exec`    | stateless one-shot           | A single command with no memory. |
 | `/sessions`     | raw PTY (create/input/output)| Full-screen / interactive programs: vim, top, a REPL. |
-| `GET /`         | browser chat UI              | A terminal-style chat page over `/run`; enter the token in the page. |
+| `GET /`         | terminal web UI              | A full terminal in the browser: token login, live bash prompt, history, `clear`/`logout`. |
 
-Most callers only need `/run`. For humans, just open the server's URL in a
-browser — `GET /` serves a self-contained chat UI (no build step, embedded in
-the binary) that talks to `/run`.
+Most callers only need `/run`. For humans, open the server's URL in a browser —
+`GET /` serves a self-contained terminal UI (no build step, embedded in the
+binary) that logs in with the token and talks to `/run`. The token is entered
+like a password (not echoed); the prompt tracks your cwd and turns red after a
+command fails. `clear` wipes the screen, `logout` disconnects.
 
 ### `POST /run` — the conversation
 
