@@ -29,6 +29,7 @@ the shell keeps your `cd`, variables, and environment between calls.
 - **`POST /exec`** — stateless one-shot command.
 - **`/sessions`** — raw PTY for interactive / TUI programs (vim, top, a REPL).
 - **`GET /`** — a browser terminal: token login, syntax highlighting, 8 themes.
+- **`GET /live`** — a read-only watcher: stream any session live (great for agents).
 - Cross-platform single binary (Linux / macOS / WSL); auto-detects your shell.
 - Optional one-flag tunnel via Cloudflare, ngrok, or Tailscale.
 

@@ -177,9 +177,18 @@ curl -s -H "X-Token:$TOKEN" -X DELETE $U/sessions/$ID
 ```
 
 - `GET /sessions/{id}/output?wait=<ms>` long-polls for new bytes. `wait` is
-  capped at **15000 ms**; larger values are clamped, not rejected.
+  capped at **15000 ms**; larger values are clamped, not rejected. This **drains**
+  the buffer: each byte is returned once, to whoever reads first.
 - The in-memory output buffer holds up to **512 KB** per session; older bytes are
   dropped from the front once exceeded. The full stream is still on disk.
+- `GET /sessions?list=1` lists live sessions (does not create one):
+  `[{"id","closed","bytes","idle_sec"}, ...]`.
+- `GET /sessions/{id}/log?offset=<n>&wait=<ms>` tails the on-disk log from byte
+  `offset`. Unlike `/output` it does **not** drain the live buffer, so any number
+  of readers can watch without stealing bytes from the driver. Responds with the
+  raw bytes `[offset, end)` and two headers: `X-Next-Offset` (pass as the next
+  `offset`) and `X-Closed` (`true` once the shell has exited). `wait` long-polls
+  for growth, capped at **15000 ms**. This powers the watcher at `GET /live`.
 
 ### Session output logs
 
@@ -194,6 +203,14 @@ files are **kept after the session ends**. Sessions are also reaped after
 A self-contained terminal UI (embedded in the binary): token login, a live
 prompt that tracks your cwd, shell syntax highlighting, command history,
 `clear` / `logout`, and eight themes (`theme <name>`, or the title-bar picker).
+
+### `GET /live` — read-only session watcher
+
+A self-contained page (embedded in the binary, xterm.js bundled — no CDN) that
+lists the live sessions and streams a chosen one's output **read-only**: it tails
+`/sessions/{id}/log`, so watching never steals bytes from whatever is driving the
+session. Good for observing an agent or a long-running job. Token login as on
+`GET /`, or open `GET /live?token=<token>` to auto-attach.
 
 ### `GET /health` — liveness
 

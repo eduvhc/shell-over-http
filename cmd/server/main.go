@@ -36,6 +36,7 @@ import (
 	"os/signal"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,7 +125,9 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", handleIndex) // browser chat UI (token entered in-page)
+	mux.HandleFunc("/", handleIndex)        // browser terminal (token entered in-page)
+	mux.HandleFunc("/live", handleLive)     // read-only session watcher
+	mux.Handle("/assets/", assetsHandler()) // embedded xterm.js assets
 	mux.HandleFunc("/health", handleHealth)
 	mux.HandleFunc("/exec", auth(handleExec))         // stateless one-shot
 	mux.HandleFunc("/run", auth(handleRun))           // conversational: one turn, state persists
@@ -405,6 +408,7 @@ type session struct {
 	buf     []byte
 	closed  bool
 	file    *os.File      // per-session output log, kept after the session ends
+	fname   string        // path to that log, for the read-only /log tail
 	lastUse time.Time     // for the idle reaper
 	notify  chan struct{} // signalled when new data arrives or the shell exits
 }
@@ -437,6 +441,12 @@ func handleSessions(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "POST or GET only", http.StatusMethodNotAllowed)
 		return
 	}
+	// GET /sessions?list=1 lists sessions instead of creating one.
+	if r.Method == http.MethodGet && r.URL.Query().Get("list") != "" {
+		listSessions(w)
+		return
+	}
+
 	sessMu.Lock()
 	if aliveSessionCount() >= maxSessions {
 		sessMu.Unlock()
@@ -455,15 +465,40 @@ func handleSessions(w http.ResponseWriter, r *http.Request) {
 	sessMu.Lock()
 	seq++
 	id := "s" + strconv.Itoa(seq)
-	f, _ := os.OpenFile(filepath.Join(sessionDir, id+"-"+randID(4)+".log"),
-		os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	s := &session{id: id, ptmx: ptmx, cmd: c, file: f, lastUse: time.Now(), notify: make(chan struct{}, 1)}
+	fname := filepath.Join(sessionDir, id+"-"+randID(4)+".log")
+	f, _ := os.OpenFile(fname, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	s := &session{id: id, ptmx: ptmx, cmd: c, file: f, fname: fname, lastUse: time.Now(), notify: make(chan struct{}, 1)}
 	sessions[id] = s
 	sessMu.Unlock()
 
 	go s.pump()
 
 	writeJSON(w, map[string]string{"id": id})
+}
+
+// listSessions reports the live sessions so a watcher can pick one.
+func listSessions(w http.ResponseWriter) {
+	type info struct {
+		ID      string `json:"id"`
+		Closed  bool   `json:"closed"`
+		Bytes   int64  `json:"bytes"`
+		IdleSec int    `json:"idle_sec"`
+	}
+	now := time.Now()
+	out := []info{}
+	sessMu.Lock()
+	for _, s := range sessions {
+		s.mu.Lock()
+		it := info{ID: s.id, Closed: s.closed, IdleSec: int(now.Sub(s.lastUse).Seconds())}
+		if fi, err := os.Stat(s.fname); err == nil {
+			it.Bytes = fi.Size()
+		}
+		s.mu.Unlock()
+		out = append(out, it)
+	}
+	sessMu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	writeJSON(w, out)
 }
 
 func (s *session) pump() {
@@ -587,6 +622,19 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 		touch(s)
 		s.readOutput(w, waitMs)
 
+	case action == "log" && r.Method == http.MethodGet:
+		// Read-only tail of the on-disk log from a byte offset. Does NOT drain the
+		// live /output buffer, so watching never steals bytes from the driver.
+		offset, _ := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 64)
+		waitMs, _ := strconv.Atoi(r.URL.Query().Get("wait"))
+		if waitMs > 15000 {
+			waitMs = 15000
+		}
+		if waitMs < 0 {
+			waitMs = 0
+		}
+		s.serveLog(w, offset, waitMs)
+
 	case action == "" && r.Method == http.MethodDelete:
 		s.ptmx.Close()
 		_ = s.cmd.Process.Kill()
@@ -596,7 +644,7 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 
 	default:
-		http.Error(w, "use POST/GET /input, GET /output, or DELETE /sessions/{id}", http.StatusBadRequest)
+		http.Error(w, "use POST/GET /input, GET /output, GET /log, or DELETE /sessions/{id}", http.StatusBadRequest)
 	}
 }
 
@@ -621,6 +669,48 @@ func (s *session) readOutput(w http.ResponseWriter, waitMs int) {
 		case <-time.After(time.Until(deadline)):
 		}
 	}
+}
+
+// serveLog streams the session's on-disk log from a byte offset, long-polling
+// (up to waitMs) for growth. It never touches the live /output buffer, so any
+// number of watchers can observe a session without stealing its output. The next
+// offset to request and the closed state come back as response headers.
+func (s *session) serveLog(w http.ResponseWriter, offset int64, waitMs int) {
+	size := func() (int64, bool) {
+		s.mu.Lock()
+		closed := s.closed
+		s.mu.Unlock()
+		var sz int64
+		if fi, err := os.Stat(s.fname); err == nil {
+			sz = fi.Size()
+		}
+		return sz, closed
+	}
+
+	deadline := time.Now().Add(time.Duration(waitMs) * time.Millisecond)
+	for {
+		sz, closed := size()
+		if sz > offset || closed || waitMs <= 0 || !time.Now().Before(deadline) {
+			break
+		}
+		select {
+		case <-s.notify:
+		case <-time.After(time.Until(deadline)):
+		}
+	}
+
+	_, closed := size()
+	var data []byte
+	if f, err := os.Open(s.fname); err == nil {
+		if _, err := f.Seek(offset, io.SeekStart); err == nil {
+			data, _ = io.ReadAll(f)
+		}
+		f.Close()
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("X-Next-Offset", strconv.FormatInt(offset+int64(len(data)), 10))
+	w.Header().Set("X-Closed", strconv.FormatBool(closed))
+	_, _ = w.Write(data)
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {

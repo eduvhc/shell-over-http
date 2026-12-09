@@ -13,8 +13,11 @@
 
 - `POST /run` — conversational shell. Request JSON: `{"input": "<command>", "session"?: "<id>", "timeout_sec"?: 60}`. Response: `{"session", "output", "exit", "timeout"?, "error"?}`. Reuse `session` to keep state across calls; omit it and the server assigns one and returns it. `DELETE /run/{session}` ends a conversation.
 - `POST /exec` — stateless one-shot. Request JSON: `{"cmd": "<command>", "timeout_sec"?: 60}`. Response: `{"exit", "output", "error"?}`.
-- `/sessions` — raw PTY for interactive/TUI programs (vim, top, a REPL). `POST /sessions` → `{"id"}`; `POST /sessions/{id}/input` (raw body); `GET /sessions/{id}/output?wait=<ms>` (raw terminal bytes); `DELETE /sessions/{id}`.
+- `/sessions` — raw PTY for interactive/TUI programs (vim, top, a REPL). `POST /sessions` → `{"id"}`; `POST /sessions/{id}/input` (raw body); `GET /sessions/{id}/output?wait=<ms>` (raw terminal bytes, drains the buffer); `DELETE /sessions/{id}`.
+- `GET /sessions?list=1` — list live sessions (does not create one): `[{"id","closed","bytes","idle_sec"}, ...]`.
+- `GET /sessions/{id}/log?offset=<n>&wait=<ms>` — read-only tail of the on-disk log from byte `offset`; does NOT drain the live buffer, so many readers can watch at once. Returns raw bytes `[offset,end)` plus headers `X-Next-Offset` (next offset) and `X-Closed` (`true` after the shell exits); `wait` long-polls for growth (capped 15000 ms).
 - `GET /` — self-contained browser terminal UI.
+- `GET /live` — self-contained read-only session watcher (lists sessions, streams a chosen one live via `/log`, bundled xterm.js). `GET /live?token=<token>` auto-attaches.
 - `GET /health` — liveness check, returns `ok`, no token required.
 
 ## Launch options
