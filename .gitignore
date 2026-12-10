@@ -2,3 +2,4 @@
 /shell-over-http
 dist/
 shell-over-http
+*:Zone.Identifier

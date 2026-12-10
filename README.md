@@ -9,7 +9,12 @@
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-![shell-over-http, a browser terminal](docs/screenshot.jpg)
+<table>
+<tr>
+<td align="center" width="50%"><img src="docs/screenshot.jpg" alt="Browser terminal"><br><sub><b><code>GET /</code></b> — browser terminal</sub></td>
+<td align="center" width="50%"><img src="docs/watcher.jpg" alt="Live session watcher"><br><sub><b><code>GET /live</code></b> — watch any session live (read-only)</sub></td>
+</tr>
+</table>
 
 </div>
 
@@ -25,12 +30,15 @@ your own tooling, or a human in a browser. The main endpoint, `POST /run`,
 behaves like a conversation: send a command, get its output and exit code, and
 the shell keeps your `cd`, variables, and environment between calls.
 
+## Features
+
 - **`POST /run`** — conversational shell; state persists per session.
 - **`POST /exec`** — stateless one-shot command.
 - **`/sessions`** — raw PTY for interactive / TUI programs (vim, top, a REPL).
 - **`GET /`** — a browser terminal: token login, syntax highlighting, 8 themes.
 - **`GET /live`** — a read-only watcher: stream any session live (great for agents).
-- Cross-platform single binary (Linux / macOS / WSL); auto-detects your shell.
+- Single static binary — no runtime, no CDN; the web UIs are baked in.
+- Cross-platform (Linux / macOS / WSL); auto-detects your shell.
 - Optional one-flag tunnel via Cloudflare, ngrok, or Tailscale.
 
 > [!WARNING]
@@ -87,8 +95,8 @@ go build -o shell-over-http ./cmd/server
 cmd/server/main.go    service, routing, banner, token + port discovery
 cmd/server/repl.go    /run — the conversational shell
 cmd/server/expose.go  tunnel abstraction (add a provider: implement Exposer)
-cmd/server/ui.go      serves the embedded browser terminal at /
-cmd/server/web/       index.html (embedded via go:embed)
+cmd/server/ui.go      serves the embedded browser UIs (/ and /live)
+cmd/server/web/       index.html, live.html + vendored xterm.js (go:embed)
 ```
 
 Release binaries are built by [`scripts/build-release.sh`](scripts/build-release.sh)
