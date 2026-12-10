@@ -7,7 +7,7 @@
 - Install (Linux/macOS/WSL): `curl -fsSL https://raw.githubusercontent.com/eduvhc/shell-over-http/main/install.sh | sh`
 - Run with no arguments: it generates a token and binds a free loopback port, printing both in the startup banner.
 - Authenticate every request (except `GET /health`) by any of: path prefix `/t/<token>/...` (preferred), header `X-Token: <token>`, header `Authorization: Bearer <token>`, or query `?token=<token>`.
-- Every POST route also answers GET: pass the JSON body as a base64url string (padding optional) in `p`, e.g. `GET /run?p=<base64url>`, `GET /exec?p=<base64url>`, `GET /sessions/{id}/input?p=<base64url-of-raw-bytes>`. Invalid base64url → 400.
+- Every POST route also answers GET: pass the JSON body as a base64 string in `p`, e.g. `GET /run?p=<base64>`, `GET /exec?p=<base64>`, `GET /sessions/{id}/input?p=<base64-of-raw-bytes>`. Decoding is lenient: URL-safe (`-_`) or standard (`+/`) alphabet, with or without `=` padding; a `+` received as a space (URL form-decoding) is handled, so plain `base64` output works as-is. Invalid base64 → 400.
 
 ## Endpoints
 

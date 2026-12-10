@@ -58,21 +58,25 @@ logging, so the token never reaches request logs.
 ## GET form for every POST route
 
 Every `POST` route also answers `GET`, taking the request body as a
-**base64url-encoded JSON string** in the `p` query parameter (padding optional):
+**base64-encoded JSON string** in the `p` query parameter:
 
 | POST | Equivalent GET |
 |------|----------------|
-| `POST /run` | `GET /run?p=<base64url>` |
-| `POST /exec` | `GET /exec?p=<base64url>` |
-| `POST /sessions` | `GET /sessions?p=<base64url>` (body ignored; `p` optional) |
-| `POST /sessions/{id}/input` | `GET /sessions/{id}/input?p=<base64url>` (`p` encodes the raw bytes) |
+| `POST /run` | `GET /run?p=<base64>` |
+| `POST /exec` | `GET /exec?p=<base64>` |
+| `POST /sessions` | `GET /sessions?p=<base64>` (body ignored; `p` optional) |
+| `POST /sessions/{id}/input` | `GET /sessions/{id}/input?p=<base64>` (`p` encodes the raw bytes) |
 
-Same status codes and response bodies as the POST form. Invalid base64url in `p`
-returns `400`. Example:
+Decoding is lenient: **either alphabet** (URL-safe `-_` or standard `+/`), **with
+or without `=` padding**, is accepted — so plain `base64` output works as-is. A
+literal `+` in a URL query is received as a space, which the server converts back,
+so even un-escaped standard base64 decodes correctly. Same status codes and
+response bodies as the POST form; input that isn't valid base64 returns `400`.
 
 ```bash
-P=$(printf '%s' '{"input":"uname -a"}' | base64 | tr '+/' '-_' | tr -d '=')
-curl -s "http://127.0.0.1:8080/t/<token>/run?p=$P"
+# Plain base64 is fine — no URL-safe conversion needed.
+P=$(printf '%s' '{"input":"uname -a"}' | base64 -w0)
+curl -s -G "http://127.0.0.1:8080/t/<token>/run" --data-urlencode "p=$P"
 ```
 
 ## Shell auto-detection

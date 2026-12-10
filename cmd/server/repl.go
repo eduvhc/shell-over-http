@@ -190,7 +190,7 @@ func handleRun(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := effectiveBody(r)
 	if err != nil {
-		http.Error(w, "invalid base64url in p", http.StatusBadRequest)
+		http.Error(w, "invalid base64 in p", http.StatusBadRequest)
 		return
 	}
 	var req runReq

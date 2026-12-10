@@ -316,17 +316,29 @@ func logReq(h http.Handler) http.Handler {
 }
 
 // effectiveBody returns the request payload: the raw POST body, or for a GET the
-// base64url-decoded `p` query parameter (padding optional). This gives every
-// POST route a GET form for clients that can only issue GETs.
+// base64-decoded `p` query parameter. This gives every POST route a GET form for
+// clients that can only issue GETs.
 func effectiveBody(r *http.Request) ([]byte, error) {
 	if r.Method == http.MethodGet {
 		p := r.URL.Query().Get("p")
 		if p == "" {
 			return nil, nil
 		}
-		return base64.RawURLEncoding.DecodeString(strings.TrimRight(p, "="))
+		return decodeP(p)
 	}
 	return io.ReadAll(io.LimitReader(r.Body, 1<<20))
+}
+
+// decodeP decodes the `p` query value as base64, leniently, so clients don't have
+// to produce strictly URL-safe base64 for the GET form to work. It accepts both
+// the URL-safe (-_) and standard (+/) alphabets, with or without `=` padding, and
+// treats a space as `+`: a literal '+' in a query string is delivered to handlers
+// as a space by form decoding, which would otherwise corrupt standard base64.
+func decodeP(p string) ([]byte, error) {
+	p = strings.ReplaceAll(p, " ", "+")                    // query '+' arrives as a space
+	p = strings.NewReplacer("-", "+", "_", "/").Replace(p) // URL-safe -> standard alphabet
+	p = strings.TrimRight(p, "=")                          // tolerate padding (or none)
+	return base64.RawStdEncoding.DecodeString(p)
 }
 
 func handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +364,7 @@ func handleExec(w http.ResponseWriter, r *http.Request) {
 	}
 	body, err := effectiveBody(r)
 	if err != nil {
-		http.Error(w, "invalid base64url in p", http.StatusBadRequest)
+		http.Error(w, "invalid base64 in p", http.StatusBadRequest)
 		return
 	}
 	var req execReq
@@ -598,7 +610,7 @@ func handleSession(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			var err error
 			if data, err = effectiveBody(r); err != nil {
-				http.Error(w, "invalid base64url in p", http.StatusBadRequest)
+				http.Error(w, "invalid base64 in p", http.StatusBadRequest)
 				return
 			}
 		} else {
