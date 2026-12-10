@@ -220,6 +220,25 @@ session. Good for observing an agent or a long-running job. Token login as on
 
 Returns `ok`. No token required.
 
+## Updating
+
+```
+shell-over-http update          # update to the latest release, in place
+shell-over-http update --check  # report whether a newer release exists, change nothing
+```
+
+`update` resolves the latest GitHub release, downloads the asset for your OS and
+architecture, and **verifies its SHA-256 against the release's `SHA256SUMS` before
+replacing anything**. The new binary is written to a temp file beside the current
+one and swapped in with an atomic rename, so a failed, partial, or tampered
+download never overwrites a working install (fail-safe). It needs write permission
+to the directory the binary lives in (use `sudo` for `/usr/local/bin`). Restart
+the server afterwards to run the new version.
+
+On startup the server also does a best-effort check and prints a one-line notice
+to stderr if a newer release is available. Disable it with
+`SHELL_HTTP_NO_UPDATE_CHECK=1`; it never blocks or delays startup.
+
 ## Security
 
 "Pure control" is the design — these are operator responsibilities, not

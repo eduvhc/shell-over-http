@@ -30,6 +30,11 @@
 - `-session-dir <path>` — directory for per-session output logs, kept after a session ends (default `$TMPDIR/shell-over-http-sessions`).
 - `-version` — print version and exit.
 - env `SHELL_HTTP_TOKEN` — the shared token (optional; a random one is generated and printed if unset).
+- env `SHELL_HTTP_NO_UPDATE_CHECK=1` — disable the best-effort startup check that prints a notice to stderr when a newer release exists.
+
+## Updating
+
+- `shell-over-http update` — self-update to the latest GitHub release: downloads the asset for this OS/arch, verifies its SHA-256 against the release `SHA256SUMS` before replacing anything, then swaps the binary via atomic rename (fail-safe; a bad download never overwrites a working install). Needs write access to the binary's directory. `shell-over-http update --check` only reports whether a newer release exists.
 
 ## Docs
 

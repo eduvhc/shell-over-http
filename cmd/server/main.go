@@ -66,6 +66,22 @@ var (
 var errCapacity = errors.New("too many sessions")
 
 func main() {
+	// `shell-over-http update [--check]` self-updates from the latest GitHub
+	// release (checksum-verified, atomic). Handled before flag parsing since it is
+	// a subcommand, not a flag.
+	if len(os.Args) > 1 && os.Args[1] == "update" {
+		checkOnly := false
+		for _, a := range os.Args[2:] {
+			if a == "--check" || a == "-check" {
+				checkOnly = true
+			}
+		}
+		if err := runUpdate(checkOnly); err != nil {
+			log.Fatalf("update: %v", err)
+		}
+		return
+	}
+
 	addr := flag.String("addr", defaultAddr, "listen address; the default port 0 picks a free one")
 	shellFlag := flag.String("shell", "", "shell to run (default: auto-detect $SHELL, then bash/zsh/sh)")
 	expose := flag.String("expose", "none", "publish via a tunnel: none|cloudflare|ngrok|tailscale")
@@ -137,6 +153,7 @@ func main() {
 
 	srv := &http.Server{Handler: withURLToken(logReq(mux))}
 	banner(actualAddr, exposer.Name(), publicURL, generatedToken)
+	go notifyIfOutdated() // best-effort; disable with SHELL_HTTP_NO_UPDATE_CHECK=1
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {

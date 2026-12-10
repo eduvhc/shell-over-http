@@ -37,6 +37,7 @@ the shell keeps your `cd`, variables, and environment between calls.
 - **`/sessions`** — raw PTY for interactive / TUI programs (vim, top, a REPL).
 - **`GET /`** — a browser terminal: token login, syntax highlighting, 8 themes.
 - **`GET /live`** — a read-only watcher: stream any session live (great for agents).
+- **`shell-over-http update`** — self-update to the latest release (checksum-verified, atomic).
 - Single static binary — no runtime, no CDN; the web UIs are baked in.
 - Cross-platform (Linux / macOS / WSL); auto-detects your shell.
 - Optional one-flag tunnel via Cloudflare, ngrok, or Tailscale.
@@ -77,6 +78,13 @@ endpoints above.
 | `-shell` | auto | Shell to run; else `$SHELL`, then `bash` / `zsh` / `sh`. |
 | `-expose` | `none` | Publish via a tunnel: `cloudflare`, `ngrok`, `tailscale`. |
 | `-version` | | Print the version and exit. |
+
+Update to the latest release in place — it verifies the download's checksum and
+swaps the binary atomically, so a bad download never breaks your install:
+
+```bash
+shell-over-http update          # or: update --check to only look
+```
 
 Full reference — every flag, the endpoints, exposing, and security — is in
 **[docs/USAGE.md](docs/USAGE.md)**.
